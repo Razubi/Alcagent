@@ -388,6 +388,11 @@ pub fn stats_dashboard_rows(stats: &sumo::Stats) -> Vec<(&'static str, String)> 
         ("Gangs formed", stats.gangs_formed.to_string()),
         ("Gang recruits", stats.gang_recruits.to_string()),
         ("Gangs disbanded", stats.gangs_disbanded.to_string()),
+        (
+            "Avg need pressure",
+            format!("{:.2}", stats.avg_need_pressure),
+        ),
+        ("High-need prisoners", stats.high_need_prisoners.to_string()),
         ("Max population", stats.max_population.to_string()),
         ("Population (alias)", stats.population.to_string()),
         ("Since", stats.since.to_string()),

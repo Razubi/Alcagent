@@ -205,10 +205,22 @@ impl Sim {
     ///
     /// The config controls provider, model, token budgets, rate limiting,
     /// retries, caching and batching. It is runtime-only and is not added to
-    /// the v5 save format.
+    /// the v5 save format. New simulations also get a small deterministic set
+    /// of launch-visible gangs; use [`Self::from_world`] for the raw bootstrap.
     pub fn new_with_config(seed: u64, ai: &AiConfig) -> Self {
+        let mut world = World::new_with_config(seed, ai);
+        world.seed_initial_gangs();
+        Self::from_world(world)
+    }
+
+    /// Wrap an existing world without injecting launch-state gangs.
+    ///
+    /// Used by deterministic tests and by callers that want the raw world
+    /// bootstrap (empty roster) while preserving the engine's observation and
+    /// persistence surfaces.
+    pub fn from_world(world: World) -> Self {
         Self {
-            world: World::new_with_config(seed, ai),
+            world,
             speed: TimeSpeed::Paused,
             engine_state: EngineState::default(),
             last_autosave_error: None,
@@ -1044,14 +1056,35 @@ impl Sim {
             .map(|(_, p)| *p)
             .max()
             .unwrap_or_else(|| self.world.population());
-        Stats::from_events(
+        let mut stats = Stats::from_events(
             at,
             self.world.events.since(at).cloned(),
             self.world.population(),
             self.avg_population_since(at),
             self.world.capacity(),
             max_population,
-        )
+        );
+        let (avg_need_pressure, high_need_prisoners) = self.current_need_pressure();
+        stats.avg_need_pressure = avg_need_pressure;
+        stats.high_need_prisoners = high_need_prisoners;
+        stats
+    }
+
+    fn current_need_pressure(&self) -> (f32, u32) {
+        let pop = self.world.prisoners.len();
+        if pop == 0 {
+            return (0.0, 0);
+        }
+        let mut total = 0.0f32;
+        let mut high = 0u32;
+        for p in &self.world.prisoners {
+            let pressure = p.needs.total_pressure().clamp(0.0, 1.0);
+            total += pressure;
+            if pressure > 0.6 {
+                high += 1;
+            }
+        }
+        (total / pop as f32, high)
     }
 
     // --- Summary types for UI (Wave 5) ---

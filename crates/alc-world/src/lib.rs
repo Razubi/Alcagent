@@ -36,8 +36,7 @@ use alc_social::{
     GangHistoryKind, GangPoliticsProfile, GroupDirective, PrisonerGangProfile, Relationship,
     RelationshipDelta, SocialGraph, apply_escape_consequences, apply_outcome,
     detect_internal_disputes, gang_event_cause, gang_pressure, gang_relation_scores,
-    leadership_challenger, maybe_form_gang, resolve_conflict, resolve_escape_attempt,
-    split_candidates,
+    leadership_challenger, resolve_conflict, resolve_escape_attempt, split_candidates,
 };
 use alc_warden::{DecisionSource, Warden, WardenAction};
 use serde::{Deserialize, Serialize};
@@ -775,6 +774,168 @@ impl World {
             return false;
         }
         self.register_gang(Gang::with_formed_at(id, name, founder, self.time))
+    }
+
+    /// Plant a small number of launch-visible organizations from correlated
+    /// cliques. This gives the observer something to watch on the very first
+    /// frame while leaving later gang politics fully emergent.
+    ///
+    /// The method is idempotent: an existing roster is never overwritten, so
+    /// it is safe to call from engine construction and from diagnostics.
+    pub fn seed_initial_gangs(&mut self) -> usize {
+        if !self.gangs.is_empty() || self.prisoners.len() < 3 {
+            return 0;
+        }
+
+        // Group by the offense tag injected by intake (`tag|background`).
+        // Exact strings are intentionally not required; the shared tag plus
+        // seeded trust is enough to form a coherent starting clique.
+        let mut groups: BTreeMap<String, Vec<PrisonerId>> = BTreeMap::new();
+        for p in &self.prisoners {
+            let tag = p
+                .background
+                .split('|')
+                .next()
+                .unwrap_or(&p.background)
+                .to_string();
+            groups.entry(tag).or_default().push(p.id);
+        }
+
+        let mut cliques: Vec<(f32, String, Vec<PrisonerId>)> = Vec::new();
+        for (tag, mut ids) in groups {
+            if ids.len() < 3 {
+                continue;
+            }
+            ids.sort_by(|a, b| {
+                self.gang_seed_score(*b)
+                    .partial_cmp(&self.gang_seed_score(*a))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            ids.truncate(4);
+            let score = ids.iter().map(|id| self.gang_seed_score(*id)).sum::<f32>()
+                / ids.len().max(1) as f32;
+            cliques.push((score, tag, ids));
+        }
+
+        // If offense tags did not yield two cliques, fill from the remaining
+        // highest-pressure prisoners. Mixed cliques are still deterministic.
+        if cliques.len() < 2 {
+            let mut assigned = BTreeSet::new();
+            for (_, _, ids) in &cliques {
+                assigned.extend(ids.iter().map(|id| id.raw()));
+            }
+            let mut rest: Vec<PrisonerId> = self
+                .prisoners
+                .iter()
+                .map(|p| p.id)
+                .filter(|id| !assigned.contains(&id.raw()))
+                .collect();
+            rest.sort_by(|a, b| {
+                self.gang_seed_score(*b)
+                    .partial_cmp(&self.gang_seed_score(*a))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            rest.truncate(4);
+            if rest.len() >= 3 {
+                let score = rest.iter().map(|id| self.gang_seed_score(*id)).sum::<f32>()
+                    / rest.len() as f32;
+                cliques.push((score, "mixed".into(), rest));
+            }
+        }
+
+        cliques.sort_by(|a, b| {
+            b.0.partial_cmp(&a.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.1.cmp(&b.1))
+        });
+        cliques.truncate(2);
+
+        // Seed mutual trust so formation is based on a legible social cause.
+        let bond = RelationshipDelta {
+            trust: 0.72,
+            friendship: 0.8,
+            respect: 0.3,
+            loyalty: 0.6,
+            familiarity: 0.7,
+            ..RelationshipDelta::default()
+        };
+        for (_, _, ids) in &cliques {
+            for (i, &a) in ids.iter().enumerate() {
+                for &b in ids.iter().skip(i + 1) {
+                    self.social.record(a, b, bond);
+                    self.social.record(b, a, bond);
+                }
+            }
+        }
+
+        let mut rng = RngStream::new(self.seed, 0x5EED);
+        let mut formed = 0usize;
+        for _ in 0..cliques.len() {
+            let profiles = self.gang_profiles();
+            if let Some(gang) = alc_social::maybe_form_gang_at(
+                &profiles,
+                &self.social,
+                &self.gangs,
+                &mut rng,
+                self.time,
+            ) && self.register_gang(gang)
+            {
+                formed += 1;
+            }
+        }
+
+        // Guarantee at least one visible organization even when the emergent
+        // roll misses. Fallback still uses the authoritative membership path.
+        if formed == 0 {
+            for (_, tag, ids) in &cliques {
+                if ids.iter().any(|id| self.prisoner_gang(*id).is_some()) {
+                    continue;
+                }
+                let gid = GangId(self.next_gang_id);
+                let label = if tag.is_empty() {
+                    "Mixed"
+                } else {
+                    tag.as_str()
+                };
+                if self.create_gang(gid, format!("{label} Crew"), ids[0]) {
+                    formed += 1;
+                    for &id in ids.iter().skip(1) {
+                        self.join_gang(id, gid);
+                    }
+                }
+                break;
+            }
+        }
+
+        formed
+    }
+
+    fn gang_seed_score(&self, id: PrisonerId) -> f32 {
+        self.prisoners
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| {
+                p.needs.safety.clamp(0.0, 1.0) * 0.45
+                    + p.traits.ambition.clamp(0.0, 1.0) * 0.25
+                    + p.traits.sociability.clamp(0.0, 1.0) * 0.2
+                    + p.traits.leadership.clamp(0.0, 1.0) * 0.1
+            })
+            .unwrap_or(0.0)
+    }
+
+    fn gang_profiles(&self) -> Vec<PrisonerGangProfile> {
+        self.prisoners
+            .iter()
+            .map(|p| PrisonerGangProfile {
+                id: p.id,
+                gang_affiliation: p.gang_affiliation,
+                background: p.background.clone(),
+                protection_need: p.needs.safety.clamp(0.0, 1.0),
+                safety_need: p.needs.safety.clamp(0.0, 1.0),
+                ambition: p.traits.ambition.clamp(0.0, 1.0),
+                sociability: p.traits.sociability.clamp(0.0, 1.0),
+            })
+            .collect()
     }
 
     /// Read-only view of the append-only gang timeline.
@@ -3455,20 +3616,7 @@ impl World {
     /// cluster of unaffiliated prisoners whose relationships, shared background
     /// and protection needs justify a new organization. Nothing is scripted.
     fn maybe_form_gang_step(&mut self) {
-        let profiles: Vec<PrisonerGangProfile> = self
-            .prisoners
-            .iter()
-            .map(|p| PrisonerGangProfile {
-                id: p.id,
-                gang_affiliation: p.gang_affiliation,
-                background: p.background.clone(),
-                protection_need: p.needs.safety.clamp(0.0, 1.0),
-                safety_need: p.needs.safety.clamp(0.0, 1.0),
-                ambition: p.traits.ambition.clamp(0.0, 1.0),
-                sociability: p.traits.sociability.clamp(0.0, 1.0),
-            })
-            .collect();
-
+        let profiles = self.gang_profiles();
         let mut rng = RngStream::new(self.seed, self.days_simulated ^ 0x5A17);
         if let Some(gang) = alc_social::maybe_form_gang_at(
             &profiles,
@@ -3656,7 +3804,14 @@ impl World {
                 ));
             }
             // Social organizations emerge from relationships, not scripts.
-            self.maybe_form_gang_step();
+            // Try a few times per weekly boundary to avoid missing by RNG chance.
+            for _ in 0..4 {
+                let before = self.gangs.len();
+                self.maybe_form_gang_step();
+                if self.gangs.len() != before {
+                    break;
+                }
+            }
         }
         self.warden
             .set_context(self.capacity(), self.warden.security_incidents_this_week);

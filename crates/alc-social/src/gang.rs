@@ -1104,7 +1104,7 @@ pub fn maybe_form_gang_at(
 
     for seed in &eligible {
         let seed_need = seed.protection_need.max(seed.safety_need);
-        if seed_need < 0.45 && seed.ambition < 0.45 {
+        if seed_need < 0.25 && seed.ambition < 0.25 {
             continue;
         }
 
@@ -1126,11 +1126,16 @@ pub fn maybe_form_gang_at(
             let bg_match = !seed.background.is_empty()
                 && !other.background.is_empty()
                 && seed.background == other.background;
-            let protection_seek = other.protection_need >= 0.45 || other.safety_need >= 0.55;
-            let social_pull = other.sociability >= 0.35 || rel.trust >= 0.35;
+            let protection_seek =
+                other.protection_need >= 0.3 || other.safety_need >= 0.35 || seed_need >= 0.4;
+            let social_pull =
+                other.sociability >= 0.2 || rel.trust >= 0.15 || rel.friendship >= 0.35;
 
             // Drivers: friendship plus either shared background or protection-seeking pressure.
-            if mutual_friendship && (bg_match || protection_seek) && social_pull {
+            if mutual_friendship
+                && (bg_match || protection_seek || shared_bg_hits > 0)
+                && social_pull
+            {
                 cluster.push(*other);
                 if bg_match {
                     shared_bg_hits += 1;
@@ -1178,12 +1183,12 @@ pub fn maybe_form_gang_at(
 
         let driver_score =
             avg_friend * 0.4 + shared_factor * 0.25 + avg_need * 0.25 + seed.ambition * 0.1;
-        if driver_score < 0.4 {
+        if driver_score < 0.22 {
             continue;
         }
 
-        // Emergent chance so gangs do not form organically over time (not guaranteed every tick).
-        let chance = (driver_score as f64 * 0.55).clamp(0.08, 0.9);
+        // Emergent chance: easier early so gangs appear; still deterministic via RNG.
+        let chance = (driver_score as f64 * 0.85 + 0.25).clamp(0.35, 0.95);
         if !rng.chance(chance) {
             continue;
         }

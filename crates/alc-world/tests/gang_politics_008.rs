@@ -79,6 +79,34 @@ fn membership_api_keeps_rosters_and_affiliations_in_sync() {
 }
 
 #[test]
+fn seed_initial_gangs_are_launch_visible_and_idempotent() {
+    let mut world = World::new(0xA1C_0A_6E_17_0);
+    assert!(world.gangs.is_empty(), "raw world bootstrap stays empty");
+
+    let seeded = world.seed_initial_gangs();
+    assert!(seeded >= 1, "expected at least one launch gang");
+    assert!(world.gangs.len() >= seeded);
+    assert!(
+        world
+            .gang_history()
+            .iter()
+            .any(|entry| entry.kind == GangHistoryKind::Formed)
+    );
+
+    for gang in &world.gangs {
+        assert!(gang.members.len() >= 3);
+        for &member in &gang.members {
+            assert_eq!(world.prisoner_gang(member), Some(gang.id));
+        }
+    }
+    assert!(
+        world.prisoners.iter().any(|p| p.gang_affiliation.is_none()),
+        "emergent formation still needs unaffiliated prisoners"
+    );
+    assert_eq!(world.seed_initial_gangs(), 0, "seeding is idempotent");
+}
+
+#[test]
 fn register_gang_rejects_already_affiliated_members() {
     let mut world = World::new(109);
     let ids: Vec<_> = world.prisoners.iter().take(4).map(|p| p.id).collect();

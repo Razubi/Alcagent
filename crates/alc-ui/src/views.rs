@@ -22,6 +22,7 @@ use sumo::{
 /// Bundled data the views need for rendering.
 pub struct ViewData {
     pub observation: Observation,
+    pub stats: sumo::Stats,
     /// Live map snapshot (pawns/facilities/edges) for the spatial map view.
     pub map_frame: MapFrame,
     /// True world totals (unfiltered by the observer search); used by titles
@@ -656,6 +657,13 @@ fn render_overview(frame: &mut Frame, area: Rect, data: &ViewData) {
         kv("Gangs", obs.gangs.to_string()),
         kv("Events logged", data.events.len().to_string()),
         kv(
+            "Need pressure",
+            format!(
+                "avg {:.2} / {} high",
+                data.stats.avg_need_pressure, data.stats.high_need_prisoners
+            ),
+        ),
+        kv(
             "Rehab",
             format!(
                 "{} enroll / {} prisoners / {:.0}% avg",
@@ -1215,12 +1223,24 @@ fn render_gang(frame: &mut Frame, area: Rect, data: &ViewData, ui: &UiState) {
     let chunks = Layout::horizontal([Constraint::Length(30), Constraint::Min(30)]).split(area);
 
     if data.gangs.is_empty() {
+        let obs = &data.observation;
         frame.render_widget(
             Paragraph::new(vec![
                 plain("No gangs have formed yet."),
                 plain(""),
                 plain("Gangs emerge from trust, protection needs, shared backgrounds"),
                 plain("and common enemies — watch the Social Network and Prisoner views."),
+                plain(""),
+                kv("Population", obs.population.to_string()),
+                kv("Unaffiliated", obs.unaffiliated_prisoners.to_string()),
+                kv("Gangs formed", data.stats.gangs_formed.to_string()),
+                kv(
+                    "Avg need pressure",
+                    format!(
+                        "{:.2} ({} high)",
+                        data.stats.avg_need_pressure, data.stats.high_need_prisoners
+                    ),
+                ),
                 plain(""),
                 plain("Advance time with SPACE / +/- and keep observing."),
             ])
@@ -3395,6 +3415,14 @@ mod tests {
         events.reverse();
         ViewData {
             observation,
+            stats: sumo::Stats::from_events(
+                sumo::SimTime::EPOCH,
+                std::iter::empty(),
+                world.population(),
+                0.0,
+                world.capacity(),
+                world.population(),
+            ),
             map_frame: MapFrame::capture(world),
             total_prisoners: world.prisoners.len(),
             total_gangs: world.gangs.len(),

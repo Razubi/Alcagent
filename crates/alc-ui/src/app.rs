@@ -568,6 +568,7 @@ impl App {
     fn build_view_data(&self) -> views::ViewData {
         views::ViewData {
             observation: self.driver.observation(),
+            stats: self.driver.stats_since(sumo::SimTime::EPOCH),
             map_frame: self.driver.map_frame(),
             total_prisoners: self.driver.prisoners().len(),
             total_gangs: self.driver.gangs().len(),

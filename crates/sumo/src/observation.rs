@@ -44,6 +44,9 @@ pub struct Observation {
     pub recent_events: Vec<String>,
     /// Total members across all gangs.
     pub gang_members: u32,
+    /// Prisoners not currently affiliated with any gang.
+    #[serde(default)]
+    pub unaffiliated_prisoners: u32,
     /// Leaderboard (name, reputation), sorted desc, top ~5.
     pub leader_board: Vec<(String, f32)>,
 }
@@ -66,6 +69,12 @@ impl Observation {
             .map(|e| e.summary.clone())
             .collect();
 
+        let gang_members: u32 = world.gangs.iter().map(|g| g.members.len()).sum::<usize>() as u32;
+        let unaffiliated_prisoners = world
+            .prisoners
+            .iter()
+            .filter(|p| p.gang_affiliation.is_none())
+            .count() as u32;
         Observation {
             at: world.time,
             days_simulated: world.days_simulated,
@@ -82,7 +91,8 @@ impl Observation {
             gangs: world.gangs.len() as u32,
             notable_prisoners,
             recent_events,
-            gang_members: world.gangs.iter().map(|g| g.members.len()).sum::<usize>() as u32,
+            gang_members,
+            unaffiliated_prisoners,
             leader_board: leader_board(world, 5),
         }
     }
@@ -158,6 +168,12 @@ pub struct Stats {
     /// Number of gangs that dissolved since `since`.
     #[serde(default)]
     pub gangs_disbanded: u32,
+    /// Average unmet need pressure across prisoners (0..1), sampled from current state.
+    #[serde(default)]
+    pub avg_need_pressure: f32,
+    /// Prisoners with high unmet need pressure (>0.6).
+    #[serde(default)]
+    pub high_need_prisoners: u32,
     /// High-water mark population over the observation window.
     pub max_population: u32,
     /// Alias of `current_population` (tests use this name).
@@ -202,6 +218,8 @@ impl Stats {
             gangs_formed: 0,
             gang_recruits: 0,
             gangs_disbanded: 0,
+            avg_need_pressure: 0.0,
+            high_need_prisoners: 0,
             max_population,
         };
         use alc_events::EventKind::*;

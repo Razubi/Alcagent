@@ -657,6 +657,26 @@ fn gang(ui: &mut egui::Ui, ctx: &mut RenderCtx<'_>) {
     if snap.gangs.is_empty() {
         ui.heading("Gangs");
         ui.label("No gangs have formed yet. Gangs emerge from protection needs, friendships, shared backgrounds and common enemies — advance time and watch the Social Network view.");
+        let snap = ctx.snapshot;
+        ui.add_space(8.0);
+        theme::kv(ui, "Prisoners", snap.observation.population.to_string());
+        theme::kv(
+            ui,
+            "Unaffiliated",
+            snap.observation.unaffiliated_prisoners.to_string(),
+        );
+        theme::kv(
+            ui,
+            "Gangs formed (all time)",
+            snap.stats.gangs_formed.to_string(),
+        );
+        theme::kv(
+            ui,
+            "Avg need pressure",
+            format!("{:.2}", snap.stats.avg_need_pressure),
+        );
+        ui.add_space(4.0);
+        ui.small("Formation needs: 3+ unaffiliated prisoners, mutual friendships, and protection/ambition pressure. It is checked at weekly boundaries.");
         return;
     }
     let name_map = names(snap);

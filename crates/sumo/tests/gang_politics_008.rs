@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use alc_core::GangId;
 use alc_social::{GangHistoryKind, RelationshipDelta};
-use sumo::Sim;
 use sumo::state_digest::compute_world_digest;
+use sumo::{Sim, World};
 
 mod unique {
     use std::path::PathBuf;
@@ -23,7 +23,9 @@ mod unique {
 }
 
 fn setup(seed: u64) -> Sim {
-    let mut sim = Sim::new(seed);
+    // Tests build exact rosters below; start from the raw world bootstrap so
+    // the launch-time seeded gangs do not collide with ids 1 and 2.
+    let mut sim = Sim::from_world(World::new(seed));
     let ids: Vec<_> = sim.world().prisoners.iter().take(4).map(|p| p.id).collect();
     let world = sim.world_mut();
     assert!(world.create_gang(GangId(1), "Iron Choir", ids[0]));
@@ -39,6 +41,15 @@ fn setup(seed: u64) -> Sim {
     hostile.rivalry = 0.9;
     world.social.record(ids[1], ids[3], hostile);
     sim
+}
+
+#[test]
+fn new_sim_starts_with_launch_visible_gangs() {
+    let sim = Sim::new(0xA1C_0A_6E_17_0);
+    assert!(!sim.gangs().is_empty(), "launch should show real gangs");
+    assert!(sim.observation().gangs > 0);
+    assert!(sim.observation().unaffiliated_prisoners > 0);
+    assert!(sim.stats_since(sumo::SimTime::EPOCH).gangs_formed > 0);
 }
 
 #[test]
@@ -93,8 +104,8 @@ fn gang_invariants_detect_drift_and_reconciliation_repairs_it() {
 
 #[test]
 fn gang_history_changes_the_world_digest_deterministically() {
-    let baseline = Sim::new(0x008_003);
-    let mut changed = Sim::new(0x008_003);
+    let baseline = Sim::from_world(World::new(0x008_003));
+    let mut changed = Sim::from_world(World::new(0x008_003));
     assert_eq!(
         compute_world_digest(baseline.world()),
         compute_world_digest(changed.world())
