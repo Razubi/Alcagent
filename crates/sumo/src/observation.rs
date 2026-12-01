@@ -155,6 +155,9 @@ pub struct Stats {
     pub gangs_formed: u32,
     /// Number of prisoner-gang recruitments since `since`.
     pub gang_recruits: u32,
+    /// Number of gangs that dissolved since `since`.
+    #[serde(default)]
+    pub gangs_disbanded: u32,
     /// High-water mark population over the observation window.
     pub max_population: u32,
     /// Alias of `current_population` (tests use this name).
@@ -198,6 +201,7 @@ impl Stats {
             capacity,
             gangs_formed: 0,
             gang_recruits: 0,
+            gangs_disbanded: 0,
             max_population,
         };
         use alc_events::EventKind::*;
@@ -215,6 +219,7 @@ impl Stats {
                 ParoleHearing | ParoleDenied | ParoleBoardDecision => s.parole_hearings += 1,
                 GangFormed => s.gangs_formed += 1,
                 GangRecruit => s.gang_recruits += 1,
+                GangDisbanded => s.gangs_disbanded += 1,
                 Death => s.deaths += 1,
                 TransferOut => s.transfers += 1,
                 PolicyChange => s.policy_changes += 1,

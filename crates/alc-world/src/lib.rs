@@ -714,16 +714,35 @@ impl World {
     /// Install a fully formed organization, synchronizing every member's
     /// affiliation and recording its formation. Emergent formation uses this
     /// so no caller can bypass roster/affiliation consistency.
+    ///
+    /// Returns `false` if the id is taken, any member does not exist, or any
+    /// member is already affiliated with another gang. Callers that need to
+    /// move members between gangs should use [`Self::join_gang`] or the
+    /// fracture/merge APIs, which record the transition explicitly.
     pub fn register_gang(&mut self, gang: Gang) -> bool {
         let id = gang.id;
-        let members = gang.members.clone();
+        let mut members = gang.members.clone();
+        members.sort_unstable_by_key(|p| p.raw());
+        members.dedup();
         let name = gang.name.clone();
         let leader = gang.leader;
-        if self.gangs.iter().any(|g| g.id == id)
+        if self.gangs.iter().any(|g| g.id == id) {
+            return false;
+        }
+        if members.is_empty()
             || members
                 .iter()
                 .any(|pid| !self.prisoners.iter().any(|p| p.id == *pid))
         {
+            return false;
+        }
+        // Reject if any member is already in another active gang; this prevents
+        // silent roster drift. Reconciliation can repair old saves, but new
+        // transitions must be explicit.
+        if members.iter().any(|pid| {
+            self.prisoner_gang(*pid)
+                .is_some_and(|current| current != id)
+        }) {
             return false;
         }
         self.gangs.push(gang);
@@ -838,6 +857,22 @@ impl World {
         id
     }
 
+    /// Remove stale rivalry/alliance references to gangs that no longer exist.
+    fn clean_gang_relations(&mut self) {
+        let live: BTreeSet<u64> = self.gangs.iter().map(|g| g.id.raw()).collect();
+        for gang in &mut self.gangs {
+            let gid = gang.id.raw();
+            gang.rivalries
+                .retain(|id| live.contains(&id.raw()) && id.raw() != gid);
+            gang.rivalries.sort_unstable_by_key(|id| id.0);
+            gang.rivalries.dedup();
+            gang.alliances
+                .retain(|id| live.contains(&id.raw()) && id.raw() != gid);
+            gang.alliances.sort_unstable_by_key(|id| id.0);
+            gang.alliances.dedup();
+        }
+    }
+
     /// Remove empty organizations and record their dissolution once.
     fn prune_empty_gangs(&mut self) {
         let empty: Vec<GangId> = self
@@ -846,16 +881,19 @@ impl World {
             .filter(|g| g.members.is_empty())
             .map(|g| g.id)
             .collect();
-        for gid in empty {
+        for gid in &empty {
             self.record_gang_history(
-                gid,
+                *gid,
                 GangHistoryKind::Disbanded,
                 format!("Gang {} dissolved after losing all members", gid.0),
                 &[],
-                &[gang_event_cause(gid)],
+                &[gang_event_cause(*gid)],
             );
         }
-        self.gangs.retain(|g| !g.members.is_empty());
+        if !empty.is_empty() {
+            self.gangs.retain(|g| !g.members.is_empty());
+            self.clean_gang_relations();
+        }
     }
 
     /// Authoritative membership transition. Handles switching gangs, records
@@ -888,7 +926,7 @@ impl World {
             return false;
         };
         if !self.gangs[index].members.contains(&prisoner) {
-            self.gangs[index].recruit(prisoner);
+            self.gangs[index].recruit_at(prisoner, self.time);
         }
         if let Some(p) = self.prisoners.iter_mut().find(|p| p.id == prisoner) {
             p.gang_affiliation = Some(gang.0);
@@ -1014,6 +1052,7 @@ impl World {
             &causes,
         );
         self.gangs.retain(|g| g.id != source);
+        self.clean_gang_relations();
         true
     }
 
@@ -1041,9 +1080,19 @@ impl World {
             let before = gang.members.len();
             gang.members.retain(|p| live.contains(&p.raw()));
             repairs += before.saturating_sub(gang.members.len());
+            let before_h = gang.hierarchy.len();
+            gang.hierarchy
+                .retain(|r| gang.members.contains(&r.prisoner));
+            repairs += before_h.saturating_sub(gang.hierarchy.len());
             if let Some(leader) = gang.leader {
                 if !gang.members.contains(&leader) {
                     gang.leader = gang.members.first().copied();
+                    repairs += 1;
+                }
+            }
+            if gang.leader.is_none() {
+                gang.leader = gang.members.first().copied();
+                if gang.leader.is_some() {
                     repairs += 1;
                 }
             }
@@ -1093,6 +1142,7 @@ impl World {
             }
         }
         self.prune_empty_gangs();
+        self.clean_gang_relations();
         repairs
     }
 
@@ -3420,7 +3470,13 @@ impl World {
             .collect();
 
         let mut rng = RngStream::new(self.seed, self.days_simulated ^ 0x5A17);
-        if let Some(gang) = maybe_form_gang(&profiles, &self.social, &self.gangs, &mut rng) {
+        if let Some(gang) = alc_social::maybe_form_gang_at(
+            &profiles,
+            &self.social,
+            &self.gangs,
+            &mut rng,
+            self.time,
+        ) {
             self.register_gang(gang);
         }
     }

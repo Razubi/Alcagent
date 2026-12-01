@@ -79,6 +79,20 @@ fn membership_api_keeps_rosters_and_affiliations_in_sync() {
 }
 
 #[test]
+fn register_gang_rejects_already_affiliated_members() {
+    let mut world = World::new(109);
+    let ids: Vec<_> = world.prisoners.iter().take(4).map(|p| p.id).collect();
+    add_gang(&mut world, 1, "First", ids[0]);
+    world.join_gang(ids[1], GangId(1));
+    // ids[1] is already in gang 1; registering another gang containing it must fail.
+    let mut gang2 = alc_social::Gang::with_formed_at(GangId(2), "Second", ids[2], SimTime::EPOCH);
+    gang2.recruit(ids[1]);
+    assert!(!world.register_gang(gang2));
+    assert_eq!(world.prisoner_gang(ids[1]), Some(GangId(1)));
+    assert_eq!(world.gangs.len(), 1);
+}
+
+#[test]
 fn reconciliation_repairs_legacy_drift() {
     let mut world = World::new(101);
     let leader = world.prisoners[0].id;

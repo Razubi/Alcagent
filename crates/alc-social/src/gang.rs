@@ -125,13 +125,19 @@ impl Gang {
     }
 
     pub fn recruit(&mut self, p: PrisonerId) {
+        self.recruit_at(p, self.formed_at);
+    }
+
+    /// Recruit a prisoner at a specific simulation time, recording an accurate
+    /// join timestamp for history and UI.
+    pub fn recruit_at(&mut self, p: PrisonerId, at: SimTime) {
         if self.members.contains(&p) {
             return;
         }
         self.members.push(p);
         self.hierarchy
-            .push(MemberRecord::new(p, self.formed_at, Rank::Prospect));
-        self.resources += 0.02;
+            .push(MemberRecord::new(p, at, Rank::Prospect));
+        self.resources = clamp01(self.resources + 0.02);
     }
 
     pub fn lose(&mut self, p: PrisonerId) {
@@ -181,7 +187,7 @@ impl Gang {
         new_gang.resources = self.resources * 0.3;
         self.resources *= 0.7;
         for &p in &split[1..] {
-            new_gang.recruit(p);
+            new_gang.recruit_at(p, self.formed_at);
         }
         for &p in &split {
             self.lose(p);
@@ -217,12 +223,15 @@ impl Gang {
 
         for &p in &moved {
             self.members.push(p);
-            let record = other
+            let mut record = other
                 .hierarchy
                 .iter()
                 .find(|r| r.prisoner == p)
                 .cloned()
                 .unwrap_or_else(|| MemberRecord::new(p, formed_at, Rank::Member));
+            if record.joined_at == SimTime::EPOCH {
+                record.joined_at = formed_at;
+            }
             self.hierarchy.push(record);
         }
 
@@ -1048,6 +1057,24 @@ pub fn maybe_form_gang(
     world_gangs: &[Gang],
     rng: &mut RngStream,
 ) -> Option<Gang> {
+    maybe_form_gang_at(
+        world_prisoners,
+        world_social,
+        world_gangs,
+        rng,
+        SimTime::EPOCH,
+    )
+}
+
+/// Like [`maybe_form_gang`], but stamps the formed gang and initial member
+/// records with an explicit simulation time.
+pub fn maybe_form_gang_at(
+    world_prisoners: &[PrisonerGangProfile],
+    world_social: &SocialGraph,
+    world_gangs: &[Gang],
+    rng: &mut RngStream,
+    now: SimTime,
+) -> Option<Gang> {
     if world_prisoners.len() < 3 {
         return None;
     }
@@ -1165,7 +1192,7 @@ pub fn maybe_form_gang(
             GangId(next_id),
             generate_gang_name(rng, &seed.background),
             seed.id,
-            SimTime::EPOCH,
+            now,
         );
         gang.culture = if shared_factor >= 0.5 {
             seed.background.clone()

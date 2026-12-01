@@ -196,7 +196,7 @@ pub use gang::{
     GangPressure, GroupDirective, InternalDispute, LeaderMemberResolution, MemberDecision,
     MemberDecisionContext, MemberRecord, PrisonerGangProfile, Rank, detect_internal_disputes,
     form_gang_if_drivers, gang_event_cause, gang_pressure, gang_relation_scores,
-    leadership_challenger, maybe_form_gang, register_rivalry, split_candidates,
+    leadership_challenger, maybe_form_gang, maybe_form_gang_at, register_rivalry, split_candidates,
 };
 pub use parole::{
     ParoleBoard, ParoleCondition, ParoleDecision, ParoleSubject, PostReleaseOutcome,

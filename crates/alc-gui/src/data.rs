@@ -387,6 +387,7 @@ pub fn stats_dashboard_rows(stats: &sumo::Stats) -> Vec<(&'static str, String)> 
         ("Capacity", stats.capacity.to_string()),
         ("Gangs formed", stats.gangs_formed.to_string()),
         ("Gang recruits", stats.gang_recruits.to_string()),
+        ("Gangs disbanded", stats.gangs_disbanded.to_string()),
         ("Max population", stats.max_population.to_string()),
         ("Population (alias)", stats.population.to_string()),
         ("Since", stats.since.to_string()),

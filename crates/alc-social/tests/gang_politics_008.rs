@@ -39,6 +39,67 @@ fn dispute(prisoner: u64, action: DisputeAction, reason: &str) -> InternalDisput
 }
 
 #[test]
+fn maybe_form_gang_at_stamps_formation_time() {
+    let now = alc_core::SimTime::from_days(42);
+    let prisoners = vec![
+        alc_social::PrisonerGangProfile {
+            id: PrisonerId(1),
+            gang_affiliation: None,
+            background: "theft".into(),
+            protection_need: 0.9,
+            safety_need: 0.9,
+            ambition: 0.6,
+            sociability: 0.7,
+        },
+        alc_social::PrisonerGangProfile {
+            id: PrisonerId(2),
+            gang_affiliation: None,
+            background: "theft".into(),
+            protection_need: 0.8,
+            safety_need: 0.8,
+            ambition: 0.4,
+            sociability: 0.6,
+        },
+        alc_social::PrisonerGangProfile {
+            id: PrisonerId(3),
+            gang_affiliation: None,
+            background: "theft".into(),
+            protection_need: 0.85,
+            safety_need: 0.8,
+            ambition: 0.5,
+            sociability: 0.65,
+        },
+    ];
+    let mut social = SocialGraph::default();
+    for i in 0..prisoners.len() {
+        for j in (i + 1)..prisoners.len() {
+            social.record(
+                prisoners[i].id,
+                prisoners[j].id,
+                RelationshipDelta {
+                    friendship: 0.9,
+                    trust: 0.8,
+                    loyalty: 0.7,
+                    familiarity: 0.8,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    let mut formed = None;
+    for seed in 0..400u64 {
+        let mut rng = RngStream::new(77, seed);
+        formed = alc_social::maybe_form_gang_at(&prisoners, &social, &[], &mut rng, now);
+        if formed.is_some() {
+            break;
+        }
+    }
+    let gang = formed.expect("expected gang formation");
+    assert_eq!(gang.formed_at, now);
+    assert!(gang.hierarchy.iter().all(|r| r.joined_at == now));
+}
+
+#[test]
 fn fracture_uses_supplied_id_and_registers_mutual_rivalry() {
     let mut gang = Gang::new(GangId(1), "A", PrisonerId(1));
     for id in 2..=5 {
