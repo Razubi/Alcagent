@@ -490,8 +490,63 @@ fn prisoner(ui: &mut egui::Ui, ctx: &mut RenderCtx<'_>) {
                     theme::metric_bar(ui, "Ambition", t.ambition, true);
                 });
                 panels::section(ui, "Needs (deficit pressure)", |ui| {
-                    for (label, value) in data::need_rows(&p.needs) {
-                        theme::metric_bar(ui, label, value, false);
+                    // Group needs by category for readability
+                    let physical = [
+                        ("Hunger", &p.needs.hunger),
+                        ("Thirst", &p.needs.thirst),
+                        ("Sleep", &p.needs.sleep),
+                        ("Fatigue", &p.needs.fatigue),
+                        ("Hygiene", &p.needs.hygiene),
+                        ("Medical", &p.needs.medical_need),
+                        ("Temperature", &p.needs.temperature_comfort),
+                        ("Bathroom", &p.needs.bathroom),
+                    ];
+                    let psychological = [
+                        ("Safety", &p.needs.safety),
+                        ("Companionship", &p.needs.companionship),
+                        ("Respect", &p.needs.respect),
+                    ];
+                    let social = [
+                        ("Freedom", &p.needs.freedom),
+                        ("Autonomy", &p.needs.autonomy),
+                        ("Purpose", &p.needs.purpose),
+                        ("Stimulation", &p.needs.stimulation),
+                        ("Stability", &p.needs.stability),
+                        ("Privacy", &p.needs.privacy),
+                    ];
+                    let social_relationships = [
+                        ("Belonging", &p.needs.belonging),
+                        ("Friendship", &p.needs.friendship),
+                        ("Family contact", &p.needs.family_contact),
+                        ("Group acceptance", &p.needs.group_acceptance),
+                        ("Status", &p.needs.status),
+                        ("Protection", &p.needs.protection),
+                        ("Recognition", &p.needs.recognition),
+                    ];
+
+                    ui.horizontal(|ui| {
+                        ui.label("Physical:");
+                    });
+                    for (label, value) in &physical {
+                        theme::metric_bar(ui, label, **value, false);
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label("Psychological:");
+                    });
+                    for (label, value) in &psychological {
+                        theme::metric_bar(ui, label, **value, false);
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label("Social:");
+                    });
+                    for (label, value) in &social {
+                        theme::metric_bar(ui, label, **value, false);
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label("Relationships:");
+                    });
+                    for (label, value) in &social_relationships {
+                        theme::metric_bar(ui, label, **value, false);
                     }
                 });
                 panels::section(ui, "Goals", |ui| {

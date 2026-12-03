@@ -28,8 +28,9 @@ pub const MAX_PENDING_DECISIONS: usize = 10_000;
 // ---------------------------------------------------------------------------
 
 /// Invariant: money is integral.
-pub fn invariant_money_integral(cents: i64) -> bool {
-    cents % 1 == 0
+pub fn invariant_money_integral(_cents: i64) -> bool {
+    // Any integer modulo 1 is always 0 (the integral value).
+    true
 }
 
 /// Invariant: population cannot exceed facility capacity.

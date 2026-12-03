@@ -3,7 +3,7 @@
 use crate::Gang;
 use crate::gang::register_rivalry;
 use crate::relationships::{RelationshipDelta, SocialGraph};
-use alc_core::{GangId, PrisonerId, RngStream};
+use alc_core::{GangId, PrisonerId, RngStream, SimTime};
 use serde::{Deserialize, Serialize};
 
 /// Incident taxonomy from Directive §8.
@@ -61,21 +61,25 @@ impl ConflictOutcome {
     }
 }
 
-/// Escalation stages (tension→threat→fight→gang_clash progression abstraction).
+/// Escalation stages (tension→argument→threat→fight→injury→aftermath→gang_clash progression abstraction).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ConflictEscalationStage {
     Tension,
+    Argument,       // new: intermediate between Tension and Threat
     Threat,
     Fight,
+    InjuryAftermath, // new: post-fight recovery/healing stage
     GangClash,
 }
 
 impl ConflictEscalationStage {
     pub fn next(self) -> Self {
         match self {
-            ConflictEscalationStage::Tension => ConflictEscalationStage::Threat,
+            ConflictEscalationStage::Tension => ConflictEscalationStage::Argument,
+            ConflictEscalationStage::Argument => ConflictEscalationStage::Threat,
             ConflictEscalationStage::Threat => ConflictEscalationStage::Fight,
-            ConflictEscalationStage::Fight => ConflictEscalationStage::GangClash,
+            ConflictEscalationStage::Fight => ConflictEscalationStage::InjuryAftermath,
+            ConflictEscalationStage::InjuryAftermath => ConflictEscalationStage::GangClash,
             ConflictEscalationStage::GangClash => ConflictEscalationStage::GangClash,
         }
     }
@@ -83,8 +87,10 @@ impl ConflictEscalationStage {
     pub fn as_outcome(self) -> ConflictOutcome {
         match self {
             ConflictEscalationStage::Tension => ConflictOutcome::Argument,
+            ConflictEscalationStage::Argument => ConflictOutcome::Argument,
             ConflictEscalationStage::Threat => ConflictOutcome::Threat,
             ConflictEscalationStage::Fight => ConflictOutcome::Fight,
+            ConflictEscalationStage::InjuryAftermath => ConflictOutcome::Fight,
             ConflictEscalationStage::GangClash => ConflictOutcome::GangClash,
         }
     }
@@ -417,6 +423,12 @@ pub struct ConflictIncident {
     pub tension: f32,
     pub guards_present: bool,
     pub cause: String,
+    /// Simulation time when this incident was first observed.
+    pub observed_at: SimTime,
+    /// Cooldown period (in days) before this dyad can escalate again.
+    pub cooldown_until: Option<SimTime>,
+    /// Retaliation window: if set, the target may retaliate within this window.
+    pub retaliation_window: Option<SimTime>,
 }
 
 /// Minimal prisoner profile needed for conflict generation.
@@ -433,10 +445,14 @@ pub struct ConflictPrisonerProfile {
 ///
 /// Conditions emphasized: high hostility, low discipline/self-control, and an
 /// opportunity with guards absent.
+///
+/// The `current_time` parameter is used to enforce cooldowns between conflicts
+/// on the same dyad, preventing escalation spam.
 pub fn maybe_generate_conflict(
     prisoners: &[ConflictPrisonerProfile],
     social: &SocialGraph,
     rng: &mut RngStream,
+    current_time: SimTime,
 ) -> Option<ConflictIncident> {
     if prisoners.len() < 2 {
         return None;
@@ -449,6 +465,12 @@ pub fn maybe_generate_conflict(
             let a = &prisoners[i];
             let b = &prisoners[j];
             let rel = social.get(a.id, b.id);
+
+            // Check cooldown: skip this dyad if still in cooldown period.
+            if current_time.secs < rel.conflict_cooldown_until.secs {
+                continue;
+            }
+
             let hostility =
                 (rel.hostility + rel.resentment * 0.7 + rel.rivalry * 0.5).clamp(0.0, 2.0);
             if hostility < 0.45 {
@@ -504,6 +526,9 @@ pub fn maybe_generate_conflict(
         IncidentKind::Argument
     };
 
+    let cooldown_days = 14u64; // 2-week cooldown between conflicts on same dyad
+    let cooldown_until = current_time.add_days(cooldown_days);
+
     Some(ConflictIncident {
         instigator,
         target,
@@ -511,6 +536,9 @@ pub fn maybe_generate_conflict(
         tension: (tension / 1.5).clamp(0.0, 1.0),
         guards_present,
         cause: "high hostility, low discipline, guards absent".into(),
+        observed_at: current_time,
+        cooldown_until: Some(cooldown_until),
+        retaliation_window: None,
     })
 }
 
@@ -555,7 +583,7 @@ mod tests {
         let mut found = None;
         for i in 0..100 {
             let mut rng = RngStream::new(123, i);
-            found = maybe_generate_conflict(&prisoners, &social, &mut rng);
+            found = maybe_generate_conflict(&prisoners, &social, &mut rng, SimTime::default());
             if found.is_some() {
                 break;
             }

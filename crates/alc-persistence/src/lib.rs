@@ -66,6 +66,9 @@ pub struct SaveFile {
 pub struct EngineState {
     /// Parole ledger (Directive §15).
     pub parole: ParoleLedger,
+    /// Discipline ledger (Directive §9).
+    #[serde(default)]
+    pub discipline: PersistedDisciplineLedger,
     /// Population history for invariant checking.
     pub population_history: Vec<(u64, u32)>,
     /// World incident log (R1: incident reports).
@@ -698,6 +701,7 @@ impl From<EngineStateV3> for EngineState {
     fn from(v3: EngineStateV3) -> Self {
         Self {
             parole: v3.parole.into(),
+            discipline: PersistedDisciplineLedger::default(),
             population_history: v3.population_history,
             incidents: v3.incidents,
             incident_sidecar: v3.incident_sidecar,
@@ -746,6 +750,7 @@ impl From<EngineStateV4> for EngineState {
     fn from(v4: EngineStateV4) -> Self {
         Self {
             parole: v4.parole.into(),
+            discipline: PersistedDisciplineLedger::default(),
             population_history: v4.population_history,
             incidents: v4.incidents,
             incident_sidecar: v4.incident_sidecar,
@@ -852,6 +857,39 @@ pub fn migrate_bytes(bytes: &[u8]) -> Result<SaveFile, SaveError> {
         },
     };
     migrate(decoded)
+}
+
+/// Persistence mirror of `sumo::discipline::Sanction`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PersistedSanction {
+    pub kind: String, // "LossOfPrivileges", "Isolation", "ParoleImpact", "Fine"
+    pub duration_days: u32,
+    pub points: i32,
+    pub amount: u32,
+}
+
+/// Persistence mirror of `sumo::discipline::DisciplinaryCase`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PersistedDisciplinaryCase {
+    pub id: u64,
+    pub incident_id: u64,
+    pub prisoner_id: u64,
+    pub status: String, // "Pending", "Scheduled", "InHearing", "Sanctioned", "Dismissed", "Appealed", "Expired"
+    pub opened_at: SimTime,
+    pub hearing_at: Option<SimTime>,
+    pub verdict: Option<String>,
+    pub sanctions: Vec<PersistedSanction>,
+    pub expires_at: Option<SimTime>,
+}
+
+/// Persistence mirror of `sumo::discipline::DisciplineLedger`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PersistedDisciplineLedger {
+    pub cases: BTreeMap<u64, PersistedDisciplinaryCase>,
+    pub next_id: u64,
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! Engine state types and persistence converters (split from `lib.rs`).
 use crate::autosave::AutosaveScheduler;
+use crate::discipline::{CaseStatus, DisciplineLedger, DisciplinaryCase};
 use crate::incidents;
 use crate::parole::{ParoleLedger, ParoleStatus};
 use alc_core::{PrisonerId, SimTime};
@@ -129,8 +130,41 @@ pub struct IncidentRecord {
     pub response_actions: Vec<incidents::ResponseAction>,
     /// Disposition.
     pub disposition: String,
-    /// Resolved flag.
+    /// Whether the incident has been resolved.
     pub resolved: bool,
+}
+
+/// Human-readable explanation of the causal factors for this incident,
+// suitable for observer inspection.
+impl IncidentRecord {
+    /// Generate a human-readable explanation of the causal factors for this incident,
+    /// suitable for observer inspection.
+    pub fn explanation(&self) -> String {
+        let mut lines = Vec::new();
+        lines.push(format!("Incident #{} ({})", self.id, self.kind));
+        lines.push(format!("Location: {}", self.location));
+        lines.push(format!("Severity: {:.0}%", self.severity * 100.0));
+        
+        // Include reason/cause from the incident's cause chain
+        if let Some(cause_id) = self.cause {
+            lines.push(format!("Reason for: incident {}", cause_id));
+        }
+        
+        if self.causal_chain.is_empty() {
+            lines.push("No explicit causal factors recorded.".to_string());
+        } else {
+            lines.push("Causal factors:".to_string());
+            for link in &self.causal_chain {
+                lines.push(format!(
+                    "  - [{}] {}: {}",
+                    if link.is_incident { "incident" } else { "event" },
+                    link.source_id,
+                    link.description
+                ));
+            }
+        }
+        lines.join("\n")
+    }
 }
 
 impl From<&incidents::Incident> for IncidentRecord {
@@ -161,6 +195,8 @@ impl From<&incidents::Incident> for IncidentRecord {
 pub struct EngineState {
     /// Parole ledger (Directive §15).
     pub parole: ParoleLedger,
+    /// Discipline ledger (Directive §9).
+    pub discipline: DisciplineLedger,
     /// Population history for invariant checking.
     pub population_history: Vec<(SimTime, u32)>,
     /// Autosave configuration.
@@ -195,6 +231,7 @@ impl Default for EngineState {
     fn default() -> Self {
         EngineState {
             parole: ParoleLedger::default(),
+            discipline: DisciplineLedger::default(),
             population_history: Vec::new(),
             autosave: None,
             incidents: Vec::new(),
@@ -340,6 +377,67 @@ impl EngineState {
                 last_changed: self.policy_state.last_changed,
             },
             policy_mode: policy_mode_to_persist(self.policy_mode),
+            discipline: alc_persistence::PersistedDisciplineLedger {
+                next_id: self.discipline.next_id,
+                cases: self
+                    .discipline
+                    .cases
+                    .iter()
+                    .map(|(k, v)| {
+                        (
+                            *k,
+                            alc_persistence::PersistedDisciplinaryCase {
+                                id: v.id,
+                                incident_id: v.incident_id,
+                                prisoner_id: v.prisoner_id.raw(),
+                                status: format!("{:?}", v.status),
+                                opened_at: v.opened_at,
+                                hearing_at: v.hearing_at,
+                                verdict: v.verdict.clone(),
+                                sanctions: v
+                                    .sanctions
+                                    .iter()
+                                    .map(|s| {
+                                        let kind = match s {
+                                            crate::discipline::Sanction::LossOfPrivileges { duration_days: _ } => {
+                                                "LossOfPrivileges".to_string()
+                                            }
+                                            crate::discipline::Sanction::Isolation { duration_days: _ } => {
+                                                "Isolation".to_string()
+                                            }
+                                            crate::discipline::Sanction::ParoleImpact { points: _ } => {
+                                                "ParoleImpact".to_string()
+                                            }
+                                            crate::discipline::Sanction::Fine { amount: _ } => {
+                                                "Fine".to_string()
+                                            }
+                                        };
+                                        let duration_days = match s {
+                                            crate::discipline::Sanction::LossOfPrivileges { duration_days } => *duration_days,
+                                            _ => 0,
+                                        };
+                        let points = match s {
+                                            crate::discipline::Sanction::ParoleImpact { points } => *points,
+                                            _ => 0,
+                                        };
+                        let amount = match s {
+                                            crate::discipline::Sanction::Fine { amount } => *amount,
+                                            _ => 0,
+                                        };
+                                        alc_persistence::PersistedSanction {
+                                            kind,
+                                            duration_days,
+                                            points,
+                                            amount,
+                                        }
+                                    })
+                                    .collect(),
+                                expires_at: v.expires_at,
+                            },
+                        )
+                    })
+                    .collect(),
+            },
         }
     }
 
@@ -470,6 +568,53 @@ impl EngineState {
                 last_changed: persist.policy_state.last_changed,
             },
             policy_mode: policy_mode_from_persist(persist.policy_mode),
+            discipline: DisciplineLedger {
+                next_id: persist.discipline.next_id,
+                cases: persist
+                    .discipline
+                    .cases
+                    .into_iter()
+                    .map(|(k, v)| {
+                        (
+                            k,
+                            DisciplinaryCase {
+                                id: v.id,
+                                incident_id: v.incident_id,
+                                prisoner_id: PrisonerId(v.prisoner_id),
+                                status: match v.status.as_str() {
+                                    "Pending" => CaseStatus::Pending,
+                                    "Scheduled" => CaseStatus::Scheduled,
+                                    "InHearing" => CaseStatus::InHearing,
+                                    "Sanctioned" => CaseStatus::Sanctioned,
+                                    "Dismissed" => CaseStatus::Dismissed,
+                                    "Appealed" => CaseStatus::Appealed,
+                                    "Expired" => CaseStatus::Expired,
+                                    _ => CaseStatus::Pending,
+                                },
+                                opened_at: v.opened_at,
+                                hearing_at: v.hearing_at,
+                                verdict: v.verdict,
+                                sanctions: v
+                                    .sanctions
+                                    .into_iter()
+                                    .map(|s| {
+                                        use crate::discipline::Sanction::*;
+                                        let kind = match s.kind.as_str() {
+                                            "LossOfPrivileges" => LossOfPrivileges { duration_days: s.duration_days },
+                                            "Isolation" => Isolation { duration_days: s.duration_days },
+                                            "ParoleImpact" => ParoleImpact { points: s.points },
+                                            "Fine" => Fine { amount: s.amount },
+                                            _ => LossOfPrivileges { duration_days: 0 },
+                                        };
+                                        kind
+                                    })
+                                    .collect(),
+                                expires_at: v.expires_at,
+                            },
+                        )
+                    })
+                    .collect(),
+            },
         }
     }
 }

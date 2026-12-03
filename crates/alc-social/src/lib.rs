@@ -12,7 +12,7 @@ pub mod rehab;
 
 // Inline relationships module per Phase 3 plan (preserve public API).
 pub mod relationships {
-    use alc_core::PrisonerId;
+    use alc_core::{PrisonerId, SimTime};
     use serde::{Deserialize, Serialize};
     use std::collections::HashMap;
 
@@ -32,6 +32,9 @@ pub mod relationships {
         pub debt: f32, // >0 = A owes B
         pub gratitude: f32,
         pub familiarity: f32,
+        /// Cooldown until which this dyad cannot generate a new conflict (prevents escalation spam).
+        #[serde(default)]
+        pub conflict_cooldown_until: SimTime,
     }
 
     impl Default for Relationship {
@@ -50,6 +53,7 @@ pub mod relationships {
                 debt: 0.0,
                 gratitude: 0.0,
                 familiarity: 0.0,
+                conflict_cooldown_until: SimTime::default(),
             }
         }
     }

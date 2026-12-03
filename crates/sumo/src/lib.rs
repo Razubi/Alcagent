@@ -55,10 +55,15 @@ pub use crate::observation::{AgentObservation, Observation, Stats};
 
 pub mod parole;
 
+pub mod discipline;
+
 pub mod incidents;
 
 /// Re-export structured incident query types for UI/CLI consumers (0.05).
 pub use crate::incidents::{Incident, IncidentFilter, filter_incidents};
+
+/// Re-export disciplinary case types (Directive §9).
+pub use crate::discipline::{CaseId, CaseStatus, Sanction, DisciplinaryCase, DisciplineLedger};
 
 pub mod invariants;
 
@@ -617,6 +622,12 @@ impl Sim {
                 | EventKind::ConstructionComplete
                 | EventKind::ConstructionCancelled
                 | EventKind::ConstructionFailed
+                | EventKind::GangFormed
+                | EventKind::GangDisbanded
+                | EventKind::GangRecruit
+                | EventKind::LeadershipDispute
+                | EventKind::ParoleGranted
+                | EventKind::ParoleDenied
         )
     }
 
@@ -662,12 +673,18 @@ impl Sim {
             alc_events::EventKind::EscapeAttempt
             | alc_events::EventKind::MedicalEmergency
             | alc_events::EventKind::TransferOut => 0.7,
-            alc_events::EventKind::StaffMisconduct => 0.65,
+            alc_events::EventKind::StaffMisconduct
+            | alc_events::EventKind::LeadershipDispute => 0.65,
             alc_events::EventKind::Threat
             | alc_events::EventKind::Theft
-            | alc_events::EventKind::ContrabandFound => 0.6,
-            alc_events::EventKind::FoodShortage => 0.55,
-            alc_events::EventKind::EquipmentFailure => 0.4,
+            | alc_events::EventKind::ContrabandFound
+            | alc_events::EventKind::GangFormed
+            | alc_events::EventKind::GangRecruit => 0.6,
+            alc_events::EventKind::FoodShortage
+            | alc_events::EventKind::GangDisbanded => 0.55,
+            alc_events::EventKind::EquipmentFailure
+            | alc_events::EventKind::ParoleGranted
+            | alc_events::EventKind::ParoleDenied => 0.4,
             alc_events::EventKind::Rumor => 0.25,
             alc_events::EventKind::FamilyCorrespondence => 0.2,
             alc_events::EventKind::ConstructionComplete => 0.2,
@@ -2721,6 +2738,20 @@ impl Sim {
     }
 
     /// Structured incident records for observer UI (0.05).
+    /// Return a human-readable causality explanation for a specific incident,
+    /// or `None` if the incident is not found in the sidecar.
+    pub fn explain_incident(&self, incident_id: u64) -> Option<String> {
+        self.engine_state
+            .incident_sidecar
+            .iter()
+            .find(|inc| inc.id == incident_id)
+            .map(|inc| IncidentRecord::from(inc).explanation())
+    }
+
+    /// Retrieve all structured incident records from the engine state.
+    ///
+    /// Returns a Vec<IncidentRecord> mirroring the engine's internal incident_sidecar
+    /// Vec<incidents::Incident>, suitable for UI rendering and observer panels.
     pub fn incident_records(&self) -> Vec<IncidentRecord> {
         self.engine_state
             .incident_sidecar
